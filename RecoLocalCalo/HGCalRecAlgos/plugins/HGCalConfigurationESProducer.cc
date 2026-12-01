@@ -36,6 +36,10 @@ public:
       slinkHeaderMarker_ = iConfig.getParameter<int32_t>("slinkHeaderMarker");
     if (iConfig.exists("econdHeaderMarker"))
       econdHeaderMarker_ = iConfig.getParameter<int32_t>("econdHeaderMarker");
+
+    if (iConfig.exists("passthrough"))
+      econdHeaderMarker_ = iConfig.getParameter<bool>("passthrough");
+
     if (iConfig.exists("charMode"))
       charMode_ = iConfig.getParameter<int32_t>("charMode");
     auto cc = setWhatProduced(this);
@@ -56,6 +60,9 @@ public:
         ->setComment("Manual override for S-link header marker (BEO, e.g 0x55)");
     desc.addOptional<int32_t>("econdHeaderMarker", -1)
         ->setComment("Manual override for ECON-D header marker (BEO, e.g 0x154)");
+
+    desc.addOptional<bool>("passthrough", false)->setComment("Manual override for ECON-D Passthrough mode");
+
     desc.addOptional<int32_t>("charMode", -1)->setComment("Manual override for ROC characterization mode");
     descriptions.addWithDefaultLabel(desc);
   }
@@ -139,6 +146,10 @@ public:
         // headerMarker: begin of event marker/identifier for capture block
         HGCalECONDConfig mod;
         mod.headerMarker = gethex(mod_config_data[modkey]["headerMarker"], econdHeaderMarker_);
+        mod.passthrough = false;
+        if (mod_config_data[modkey].count("passthrough") > 0) {
+          mod.passthrough = (mod_config_data[modkey]["passthrough"].get<uint8_t>() != 0);
+        }
 
         // sanity checks for eRx half-ROCs
         uint32_t nrocs = moduleMap.getNumERxs(fedid, imod);
@@ -196,7 +207,8 @@ private:
   int32_t cbHeaderMarker_ = -1;     // for manual override
   int32_t slinkHeaderMarker_ = -1;  // for manual override
   int32_t econdHeaderMarker_ = -1;  // for manual override
-  int32_t charMode_ = -1;           // for manual override
+  //bool passThrough_ = false;
+  int32_t charMode_ = -1;  // for manual override
 };
 
 DEFINE_FWK_EVENTSETUP_SOURCE(HGCalConfigurationESProducer);

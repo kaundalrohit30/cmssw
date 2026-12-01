@@ -2,14 +2,18 @@
 #include "DataFormats/HGCalDigi/interface/HGCalRawDataDefinitions.h"
 #include "FWCore/MessageLogger/interface/MessageLogger.h"
 #include "FWCore/Utilities/interface/Exception.h"
+#include <iostream>
+#include <bitset>
 
 std::vector<uint32_t> hgcal::econd::produceERxData(const ERxChannelEnable& channel_enable,
                                                    const ERxData& erx,
-                                                   bool passZS,
-                                                   bool passZSm1,
-                                                   bool hasToA,
-                                                   bool char_mode) {
-  auto format_word = [&erx, &passZS, &passZSm1, &hasToA, &char_mode](size_t i) -> std::pair<uint32_t, uint8_t> {
+                                                   //bool passZS,
+                                                   //bool passZSm1,
+                                                   //bool hasToA,
+                                                   bool char_mode,
+                                                   bool passThrough) {
+  auto format_word =
+      [&erx, /*&passZS, &passZSm1, &hasToA,*/ &char_mode, &passThrough](size_t i) -> std::pair<uint32_t, uint8_t> {
     if (i >= erx.tctp.size())
       throw cms::Exception("HGCalEmulator")
           << "Not enough channels in eRx data payload: " << i << " >= " << erx.tctp.size() << ".";
@@ -17,36 +21,53 @@ std::vector<uint32_t> hgcal::econd::produceERxData(const ERxChannelEnable& chann
       return std::make_pair(((uint8_t)erx.tctp.at(i) & 0x3) << 30 | (erx.adc.at(i) & 0x3ff) << 20 |
                                 (erx.tot.at(i) & 0x3ff) << 10 | (erx.toa.at(i) & 0x3ff),
                             32);
-    switch (erx.tctp.at(i)) {
-      case ToTStatus::ZeroSuppressed: {
-        if (!passZS)
-          throw cms::Exception("HGCalEmulator") << "ToT status is ZeroSuppressed, but event frame does not pass ZS.";
-        if (passZSm1) {
-          if (hasToA)
-            return std::make_pair((0x1 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.adc.at(i) & 0x3ff) << 10) |
-                                      (erx.toa.at(i) & 0x3ff),
-                                  32);
-          else
-            return std::make_pair(((erx.adcm.at(i) & 0x3ff) << 10) | (erx.adc.at(i) & 0x3ff), 24);
-        }
-        // at this point, does not have any BX-1 ZS info
-        if (hasToA)
-          return std::make_pair((0x3 << 20) | ((erx.adc.at(i) & 0x3ff) << 10) | (erx.toa.at(i) & 0x3ff), 24);
-        return std::make_pair((0x1 << 10) | (erx.adc.at(i) & 0x3ff), 16);
+    else if (passThrough) {
+      if (erx.tctp.at(i) == 0x3 or erx.tctp.at(i) == 0x2) {
+        return std::make_pair(((uint8_t)erx.tctp.at(i) & 0x3) << 30 | (erx.adcm.at(i) & 0x3ff) << 20 |
+                                  (erx.tot.at(i) & 0x3ff) << 10 | (erx.toa.at(i) & 0x3ff),
+                              32);
+      } else {
+        return std::make_pair(((uint8_t)erx.tctp.at(i) & 0x3) << 30 | (erx.adcm.at(i) & 0x3ff) << 20 |
+                                  (erx.adc.at(i) & 0x3ff) << 10 | (erx.toa.at(i) & 0x3ff),
+                              32);
       }
-      case ToTStatus::noZeroSuppressed_TOASuppressed:
-        return std::make_pair((0x2 << 20) | ((erx.adcm.at(i) & 0x3ff) << 10) | (erx.adc.at(i) & 0x3ff), 24);
-      case ToTStatus::invalid:
-        return std::make_pair(
-            (0x2 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.adc.at(i) & 0x3ff) << 10) | (erx.toa.at(i) & 0x3ff),
-            32);
-      case ToTStatus::AutomaticFull:
-        return std::make_pair(
-            (0x3 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.tot.at(i) & 0x3ff) << 10) | (erx.toa.at(i) & 0x3ff),
-            32);
-      default:
-        throw cms::Exception("HGCalEmulator")
-            << "Invalid ToT status retrieved for channel " << i << ": " << (int)erx.tctp.at(i) << ".";
+    } else {
+      switch (erx.tctp.at(i)) {
+        case ToTStatus::ZeroSuppressed: {
+          if (erx.passZS.at(i)) {
+            if (erx.passZSm1.at(i)) {
+              if (erx.toa.at(i) != 0)
+                return std::make_pair((0x1 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.adc.at(i) & 0x3ff) << 10) |
+                                          (erx.toa.at(i) & 0x3ff),
+                                      32);
+              else
+                return std::make_pair((0x0 << 20) | ((erx.adcm.at(i) & 0x3ff) << 10) | (erx.adc.at(i) & 0x3ff), 24);
+
+            } else if (!erx.passZSm1.at(i)) {
+              if (erx.toa.at(i) != 0)
+                return std::make_pair((0x3 << 20) | ((erx.adc.at(i) & 0x3ff) << 10) | (erx.toa.at(i) & 0x3ff), 24);
+              else
+                return std::make_pair(((0x1 << 12) | ((erx.adc.at(i) & 0x3FF) << 2)) & 0xFFFC, 16);
+            }
+          } else
+            return std::make_pair((0 << 30) | (0 << 20) | (0 << 10), 32);
+        }
+        case ToTStatus::noZeroSuppressed_TOASuppressed:
+          return std::make_pair((0x2 << 20) | ((erx.adcm.at(i) & 0x3ff) << 10) | (erx.adc.at(i) & 0x3ff), 24);
+        case ToTStatus::invalid:
+          return std::make_pair((0x2 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.tot.at(i) & 0x3ff) << 10) |
+                                    (erx.toa.at(i) & 0x3ff),
+                                32);
+
+        case ToTStatus::AutomaticFull:
+          return std::make_pair((0x3 << 30) | ((erx.adcm.at(i) & 0x3ff) << 20) | ((erx.tot.at(i) & 0x3ff) << 10) |
+                                    (erx.toa.at(i) & 0x3ff),
+                                32);
+
+        default:
+          throw cms::Exception("HGCalEmulator")
+              << "Invalid ToT status retrieved for channel " << i << ": " << (int)erx.tctp.at(i) << ".";
+      }
     }
   };
 
@@ -59,18 +80,32 @@ std::vector<uint32_t> hgcal::econd::produceERxData(const ERxChannelEnable& chann
       continue;
     const auto [word, nbits] = format_word(i);  // retrieve the channel word in its proper formatting
 
-    if (msb >= 32)  // if we are already at the next word
+    if (msb == 32)  //>= 32)
       it_data = data.insert(data.end(), 0);
     msb %= 32;  // 0 <= msb < 32
 
-    if (msb > 0)  // do we have some room for additional information?
-      *it_data &= ((1 << msb) - 1);
-    if (msb + nbits > 31) {  // spilling onto the next word
-      uint8_t nbits_word1 = 31 - msb;
-      *it_data |= (word & ((1 << nbits_word1) - 1)) << msb;
-      it_data = data.insert(data.end(), word >> nbits_word1);
-    } else  // everything fits into one word
-      *it_data |= word << msb;
+    if (msb > 0 and msb < 32) {  // and (msb + nbits >= 32)){  // do we have some room for additional information?
+      *it_data &= ((1 << 32) - 1);
+      uint8_t nbits_word2 = 32 - msb;
+      if (nbits_word2 > nbits) {
+        *it_data |= (word & (((1 << nbits_word2) - 1))) << abs(nbits - nbits_word2);
+      } else if (nbits_word2 == nbits) {
+        *it_data |= (word & (1 << nbits_word2) - 1);
+      } else {
+        *it_data |= (word & (((1 << nbits_word2) - 1) << abs(nbits - nbits_word2))) >> abs(nbits - nbits_word2);
+        it_data = data.insert(data.end(), ((word << (32 - nbits + nbits_word2))));
+      }
+    } else if (msb + nbits > 32) {  // spilling onto the next word
+      uint8_t nbits_word1 = 32 - msb;
+      *it_data |= (word & (((1 << nbits_word1) - 1) << (nbits - nbits_word1))) >> (nbits - nbits_word1);
+      it_data = data.insert(data.end(), ((word << (32 - nbits + nbits_word1))));
+    }  // everything fits into one word
+    else if (msb + nbits == 32) {
+      *it_data |= word;
+    } else {
+      *it_data |= word << (32 - nbits);  //msb;
+    }
+
     msb += nbits;
   }
   return data;
@@ -85,8 +120,10 @@ std::vector<uint32_t> hgcal::econd::eRxSubPacketHeader(uint8_t stat,
                                                        const ERxChannelEnable& channel_enable) {
   uint64_t channels_map64b(0);
   size_t i = 0;
-  for (const auto& ch : channel_enable)
-    channels_map64b |= (ch << i++);
+  for (const auto& ch : channel_enable) {
+    channels_map64b |= (uint64_t(ch) << i++);
+  }
+
   return hgcal::econd::eRxSubPacketHeader(stat, hamming, bitE, common_mode0, common_mode1, channels_map64b);
 }
 
@@ -102,10 +139,10 @@ std::vector<uint32_t> hgcal::econd::eRxSubPacketHeader(
   //summarize the channel status map
   const uint32_t chmapw0(channels_map & hgcal::ECOND_FRAME::CHMAP0_MASK),
       chmapw1((channels_map >> 32) & hgcal::ECOND_FRAME::CHMAP32_MASK);
-
   //add the channel map
   if (chmapw0 == 0 && chmapw1 == 0) {  // empty channels map (empty eRx)
     header[0] |= (bitE << hgcal::ECOND_FRAME::ERX_E_POS);
+    //header[0] |= (bitE << hgcal::ECOND_FRAME::ERXFORMAT_POS);
     header[0] |= (1 << hgcal::ECOND_FRAME::ERXFORMAT_POS);  //raise the F bit (empty eRX)
   } else {
     header[0] |= (chmapw1 & hgcal::ECOND_FRAME::CHMAP32_MASK) << hgcal::ECOND_FRAME::CHMAP32_POS;
